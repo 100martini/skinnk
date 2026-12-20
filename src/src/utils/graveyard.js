@@ -21,7 +21,7 @@ async function buryTheDeadLinks() {
 
 function startGraveyard() {
   buryTheDeadLinks();
-  setInterval(buryTheDeadLinks, CLEANUP_INTERVAL_MS);
+  setInterval(buryTheDeadLinks, CLEANUP_INTERVAL_MS).unref();
   console.log(`[graveyard] running every ${CLEANUP_INTERVAL_MS / 60000}min. expired links get ${GRACE_PERIOD_DAYS}d grace period.`);
 }
 

@@ -14,10 +14,12 @@ model Link {
   createdAt DateTime @default(now()) @map("created_at")
   expiresAt DateTime @map("expires_at")
   active    Boolean  @default(true)
+  ownerHash String?  @map("owner_hash")
   clicks    Click[]
 
   @@index([slug])
   @@index([expiresAt])
+  @@index([ownerHash])
   @@map("links")
 }
 

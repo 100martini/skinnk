@@ -3,7 +3,7 @@ const validUrl = require("valid-url");
 const SLUG_MIN = 2;
 const SLUG_MAX = 20;
 const URL_MAX = 2048;
-const RESERVED_SLUGS = ["api", "health", "docs", "admin", "static", "favicon.ico"];
+const RESERVED_SLUGS = ["api", "health", "docs", "admin", "static", "assets", "login", "logout", "settings"];
 
 function validateUrl(candidate) {
   if (!candidate || typeof candidate !== "string")

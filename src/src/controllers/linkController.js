@@ -1,7 +1,16 @@
 const prisma = require("../config/database");
 const { validateUrl, validateSlug, validateExpiry } = require("../utils/validators");
 const { generateUniqueSlug } = require("../utils/slugGenerator");
+const { ownerScope } = require("../middleware/owner");
 const QRCode = require("qrcode");
+
+function baseUrl(req) {
+  return (process.env.BASE_URL || `${req.protocol}://${req.get("host")}`).replace(/\/+$/, "");
+}
+
+function findOwned(req) {
+  return prisma.link.findFirst({ where: { slug: req.params.slug, ...ownerScope(req) } });
+}
 
 async function createLink(req, res, next) {
   try {
@@ -9,6 +18,9 @@ async function createLink(req, res, next) {
 
     const urlCheck = validateUrl(url);
     if (!urlCheck.ok) return res.status(400).json({ error: "invalid_url", message: urlCheck.reason });
+
+    if (new URL(urlCheck.cleaned).host === new URL(baseUrl(req)).host)
+      return res.status(400).json({ error: "invalid_url", message: "can't shorten a skinnk link. that's link-ception." });
 
     const slugCheck = validateSlug(customSlug);
     if (!slugCheck.ok) return res.status(400).json({ error: "invalid_slug", message: slugCheck.reason });
@@ -26,13 +38,14 @@ async function createLink(req, res, next) {
         slug,
         original: urlCheck.cleaned,
         expiresAt: new Date(Date.now() + days * 86400000),
+        ownerHash: req.ownerHash || null,
       },
     });
 
     res.status(201).json({
       id: link.id,
       slug: link.slug,
-      shortUrl: `${process.env.BASE_URL}/${link.slug}`,
+      shortUrl: `${baseUrl(req)}/${link.slug}`,
       original: link.original,
       expiresAt: link.expiresAt,
       createdAt: link.createdAt,
@@ -46,12 +59,12 @@ async function getAllLinks(req, res, next) {
   try {
     const page = Math.max(1, parseInt(req.query.page) || 1);
     const limit = Math.min(50, Math.max(1, parseInt(req.query.limit) || 20));
-    const search = req.query.search || "";
+    const search = String(req.query.search || "").slice(0, 200);
     const status = req.query.status;
     const sortBy = req.query.sort || "createdAt";
     const order = req.query.order === "asc" ? "asc" : "desc";
 
-    const where = {};
+    const where = { ...ownerScope(req) };
 
     if (search) {
       where.OR = [
@@ -81,7 +94,7 @@ async function getAllLinks(req, res, next) {
       data: links.map((l) => ({
         id: l.id,
         slug: l.slug,
-        shortUrl: `${process.env.BASE_URL}/${l.slug}`,
+        shortUrl: `${baseUrl(req)}/${l.slug}`,
         original: l.original,
         clicks: l._count.clicks,
         createdAt: l.createdAt,
@@ -97,8 +110,8 @@ async function getAllLinks(req, res, next) {
 
 async function getLink(req, res, next) {
   try {
-    const link = await prisma.link.findUnique({
-      where: { slug: req.params.slug },
+    const link = await prisma.link.findFirst({
+      where: { slug: req.params.slug, ...ownerScope(req) },
       include: { _count: { select: { clicks: true } } },
     });
 
@@ -106,7 +119,7 @@ async function getLink(req, res, next) {
       return res.status(404).json({ error: "not_found", message: "that link doesn't exist. never did." });
 
     res.json({
-      id: link.id, slug: link.slug, shortUrl: `${process.env.BASE_URL}/${link.slug}`,
+      id: link.id, slug: link.slug, shortUrl: `${baseUrl(req)}/${link.slug}`,
       original: link.original, clicks: link._count.clicks, createdAt: link.createdAt,
       expiresAt: link.expiresAt, active: link.expiresAt > new Date(),
     });
@@ -117,7 +130,7 @@ async function getLink(req, res, next) {
 
 async function getLinkStats(req, res, next) {
   try {
-    const link = await prisma.link.findUnique({ where: { slug: req.params.slug } });
+    const link = await findOwned(req);
     if (!link)
       return res.status(404).json({ error: "not_found", message: "can't show stats for a ghost." });
 
@@ -149,21 +162,24 @@ async function getLinkQR(req, res, next) {
     if (!link)
       return res.status(404).json({ error: "not_found", message: "no link, no qr. that's the deal." });
 
-    const shortUrl = `${process.env.BASE_URL}/${link.slug}`;
-    const format = req.query.format || "png";
+    const shortUrl = `${baseUrl(req)}/${link.slug}`;
+    const format = req.query.format === "svg" ? "svg" : "png";
+    const size = Math.min(1024, Math.max(64, parseInt(req.query.size) || 300));
 
     if (format === "svg") {
       const svg = await QRCode.toString(shortUrl, { type: "svg", margin: 2 });
       res.setHeader("Content-Type", "image/svg+xml");
+      res.setHeader("Cache-Control", "public, max-age=86400");
       return res.send(svg);
     }
 
     const png = await QRCode.toBuffer(shortUrl, {
-      width: parseInt(req.query.size) || 300,
+      width: size,
       margin: 2,
-      color: { dark: "#1c1917", light: "#faf9f7" },
+      color: { dark: "#0a0a0a", light: "#ffffff" },
     });
     res.setHeader("Content-Type", "image/png");
+    res.setHeader("Cache-Control", "public, max-age=86400");
     res.send(png);
   } catch (err) {
     next(err);
@@ -172,7 +188,7 @@ async function getLinkQR(req, res, next) {
 
 async function updateLink(req, res, next) {
   try {
-    const link = await prisma.link.findUnique({ where: { slug: req.params.slug } });
+    const link = await findOwned(req);
     if (!link)
       return res.status(404).json({ error: "not_found", message: "can't update what doesn't exist." });
 
@@ -188,13 +204,13 @@ async function updateLink(req, res, next) {
     }
 
     const updated = await prisma.link.update({
-      where: { slug: req.params.slug },
+      where: { id: link.id },
       data: updates,
       include: { _count: { select: { clicks: true } } },
     });
 
     res.json({
-      id: updated.id, slug: updated.slug, shortUrl: `${process.env.BASE_URL}/${updated.slug}`,
+      id: updated.id, slug: updated.slug, shortUrl: `${baseUrl(req)}/${updated.slug}`,
       original: updated.original, clicks: updated._count.clicks, createdAt: updated.createdAt, expiresAt: updated.expiresAt,
     });
   } catch (err) {
@@ -204,10 +220,10 @@ async function updateLink(req, res, next) {
 
 async function deleteLink(req, res, next) {
   try {
-    const link = await prisma.link.findUnique({ where: { slug: req.params.slug } });
+    const link = await findOwned(req);
     if (!link)
       return res.status(404).json({ error: "not_found", message: "already gone. you're too late." });
-    await prisma.link.delete({ where: { slug: req.params.slug } });
+    await prisma.link.delete({ where: { id: link.id } });
     res.status(204).send();
   } catch (err) {
     next(err);
@@ -221,8 +237,10 @@ async function bulkDelete(req, res, next) {
       return res.status(400).json({ error: "invalid_body", message: "send an array of slugs. not whatever that was." });
     if (slugs.length > 50)
       return res.status(400).json({ error: "too_many", message: "max 50 at a time. we have limits." });
+    if (!slugs.every((s) => typeof s === "string"))
+      return res.status(400).json({ error: "invalid_body", message: "slugs must be strings. obviously." });
 
-    const result = await prisma.link.deleteMany({ where: { slug: { in: slugs } } });
+    const result = await prisma.link.deleteMany({ where: { slug: { in: slugs }, ...ownerScope(req) } });
     res.json({ deleted: result.count, message: `${result.count} links sent to the void.` });
   } catch (err) {
     next(err);
@@ -232,10 +250,11 @@ async function bulkDelete(req, res, next) {
 async function getGlobalStats(req, res, next) {
   try {
     const now = new Date();
+    const scope = ownerScope(req);
     const [totalLinks, activeLinks, totalClicks] = await Promise.all([
-      prisma.link.count(),
-      prisma.link.count({ where: { expiresAt: { gt: now } } }),
-      prisma.click.count(),
+      prisma.link.count({ where: scope }),
+      prisma.link.count({ where: { ...scope, expiresAt: { gt: now } } }),
+      prisma.click.count({ where: req.isAdmin ? {} : { link: scope } }),
     ]);
     res.json({ totalLinks, activeLinks, expiredLinks: totalLinks - activeLinks, totalClicks, avgClicksPerLink: totalLinks > 0 ? Math.round(totalClicks / totalLinks) : 0 });
   } catch (err) {

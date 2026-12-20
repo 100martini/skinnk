@@ -4,7 +4,7 @@ const DEDUP_WINDOW_MS = 60 * 1000;
 const CLEANUP_INTERVAL_MS = 5 * 60 * 1000;
 
 function getVisitorIp(req) {
-  return req.get("x-forwarded-for")?.split(",")[0]?.trim() || req.ip || "unknown";
+  return req.ip || "unknown";
 }
 
 function isDuplicateClick(slug, ip) {
@@ -18,11 +18,12 @@ function isDuplicateClick(slug, ip) {
   return false;
 }
 
-setInterval(() => {
+const sweeper = setInterval(() => {
   const now = Date.now();
   for (const [key, timestamp] of recentClicks) {
     if (now - timestamp > DEDUP_WINDOW_MS) recentClicks.delete(key);
   }
 }, CLEANUP_INTERVAL_MS);
+sweeper.unref();
 
 module.exports = { isDuplicateClick, getVisitorIp };

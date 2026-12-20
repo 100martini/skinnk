@@ -1,63 +1,59 @@
-function deadLinkPage(slug) {
+const escapeHtml = (s) =>
+  String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+
+function page({ title, code, heading, body }) {
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>skinnk - link not found</title>
+<meta name="robots" content="noindex">
+<title>skinnk — ${title}</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;600&family=Geist+Mono:wght@400&display=swap" rel="stylesheet">
 <style>
-@import url('https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Sora:wght@400;600&display=swap');
+:root{--bg:#fff;--ink:#0a0a0a;--ink2:#525252;--ink3:#a3a3a3;--line:#ebebeb;color-scheme:light}
+@media(prefers-color-scheme:dark){:root{--bg:#000;--ink:#ededed;--ink2:#a1a1a1;--ink3:#5e5e5e;--line:#1f1f1f;color-scheme:dark}}
 *{margin:0;padding:0;box-sizing:border-box}
-body{min-height:100vh;background:#f4f1ec;font-family:'Sora',sans-serif;color:#1a1815;display:flex;align-items:center;justify-content:center;text-align:center}
-.box{max-width:400px;padding:40px}
-.face{font-family:'DM Mono',monospace;font-size:64px;color:#e2ddd5;margin-bottom:16px}
-h1{font-family:'DM Mono',monospace;font-size:14px;text-transform:uppercase;letter-spacing:2px;margin-bottom:8px}
-p{font-size:13px;color:#9e978d;line-height:1.6;margin-bottom:20px}
-.slug{font-family:'DM Mono',monospace;color:#c44d2b;font-size:13px}
-a{display:inline-block;padding:8px 20px;background:#1a1815;color:#f4f1ec;text-decoration:none;border-radius:6px;font-family:'DM Mono',monospace;font-size:12px;transition:background 0.15s}
-a:hover{background:#c44d2b}
+body{min-height:100vh;background:var(--bg);color:var(--ink);font:16px/1.55 Geist,ui-sans-serif,system-ui,sans-serif;display:grid;place-items:center;text-align:center;padding:24px;-webkit-font-smoothing:antialiased}
+body::before{content:"";position:fixed;inset:0;background-image:linear-gradient(var(--line) 1px,transparent 1px),linear-gradient(90deg,var(--line) 1px,transparent 1px);background-size:64px 64px;mask-image:radial-gradient(ellipse 50% 50% at 50% 50%,#000,transparent 70%);-webkit-mask-image:radial-gradient(ellipse 50% 50% at 50% 50%,#000,transparent 70%);z-index:-1}
+main{max-width:440px}
+.code{font:400 13px "Geist Mono",ui-monospace,monospace;color:var(--ink3);border:1px solid var(--line);border-radius:99px;padding:2px 10px;display:inline-block;margin-bottom:24px;background:var(--bg)}
+h1{font-size:clamp(36px,8vw,56px);line-height:1;letter-spacing:-.05em;font-weight:600;margin-bottom:16px}
+p{color:var(--ink2);margin-bottom:32px}
+.slug{font-family:"Geist Mono",ui-monospace,monospace;color:var(--ink)}
+a{display:inline-flex;align-items:center;height:44px;padding:0 20px;border-radius:9px;background:var(--ink);color:var(--bg);text-decoration:none;font-weight:500;font-size:14px;transition:opacity .15s}
+a:hover{opacity:.85}
 </style>
 </head>
 <body>
-<div class="box">
-<div class="face">:/</div>
-<h1>link not found</h1>
-<p>the link <span class="slug">/${slug}</span> doesn't exist. it either never did, or someone deleted it. either way, it's gone and it's not coming back.</p>
-<a href="/">go home</a>
-</div>
+<main>
+<span class="code">${code}</span>
+<h1>${heading}</h1>
+<p>${body}</p>
+<a href="/">Make your own link</a>
+</main>
 </body>
 </html>`;
 }
 
+function deadLinkPage(slug) {
+  return page({
+    title: "link not found",
+    code: "404",
+    heading: "Link not found.",
+    body: `<span class="slug">/${escapeHtml(slug)}</span> doesn't exist. it either never did, or someone deleted it. either way, it's not coming back.`,
+  });
+}
+
 function expiredLinkPage(slug) {
-  return `<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>skinnk - link expired</title>
-<style>
-@import url('https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Sora:wght@400;600&display=swap');
-*{margin:0;padding:0;box-sizing:border-box}
-body{min-height:100vh;background:#f4f1ec;font-family:'Sora',sans-serif;color:#1a1815;display:flex;align-items:center;justify-content:center;text-align:center}
-.box{max-width:400px;padding:40px}
-.face{font-family:'DM Mono',monospace;font-size:64px;color:#e2ddd5;margin-bottom:16px}
-h1{font-family:'DM Mono',monospace;font-size:14px;text-transform:uppercase;letter-spacing:2px;margin-bottom:8px}
-p{font-size:13px;color:#9e978d;line-height:1.6;margin-bottom:20px}
-.slug{font-family:'DM Mono',monospace;color:#c44d2b;font-size:13px}
-a{display:inline-block;padding:8px 20px;background:#1a1815;color:#f4f1ec;text-decoration:none;border-radius:6px;font-family:'DM Mono',monospace;font-size:12px;transition:background 0.15s}
-a:hover{background:#c44d2b}
-</style>
-</head>
-<body>
-<div class="box">
-<div class="face">X_X</div>
-<h1>link expired</h1>
-<p>the link <span class="slug">/${slug}</span> had a good run but its time is up. like milk, but sadder. the owner can create a new one if they still care.</p>
-<a href="/">go home</a>
-</div>
-</body>
-</html>`;
+  return page({
+    title: "link expired",
+    code: "410",
+    heading: "This link expired.",
+    body: `<span class="slug">/${escapeHtml(slug)}</span> had a good run but its time is up. like milk, but sadder.`,
+  });
 }
 
 module.exports = { deadLinkPage, expiredLinkPage };

@@ -4,14 +4,26 @@ const API = "/api";
 const BASE = window.location.origin;
 const HOST = window.location.host;
 
+function ownerToken() {
+  const KEY = "skinnk-owner";
+  let token = localStorage.getItem(KEY);
+  if (!token || !/^[A-Za-z0-9_-]{32,128}$/.test(token)) {
+    const bytes = crypto.getRandomValues(new Uint8Array(32));
+    token = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+    localStorage.setItem(KEY, token);
+  }
+  return token;
+}
+
+const OWNER = ownerToken();
+
 async function api(path, options = {}) {
   const res = await fetch(`${API}${path}`, {
-    headers: { "Content-Type": "application/json", ...options.headers },
     ...options,
+    headers: { "Content-Type": "application/json", "x-skinnk-owner": OWNER, ...options.headers },
   });
-  if (options.raw) return res;
   if (res.status === 204) return null;
-  const data = await res.json();
+  const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.message || "something went wrong on the server side.");
   return data;
 }
@@ -32,9 +44,173 @@ const Icon = {
 
 function Logo() {
   return (
-    <svg width="22" height="22" viewBox="0 0 32 32" aria-hidden="true">
+    <svg className="logo" width="22" height="22" viewBox="0 0 32 32" aria-hidden="true">
       <rect width="32" height="32" rx="8" fill="currentColor" />
-      <path d="M9 16h14M13 11l-5 5 5 5M19 11l5 5-5 5" stroke="var(--bg)" strokeWidth="2.4" fill="none" strokeLinecap="round" strokeLinejoin="round" />
+      <g stroke="var(--bg)" strokeWidth="2.4" fill="none" strokeLinecap="round" strokeLinejoin="round">
+        <path className="logo-line" pathLength="1" d="M10 16h12" />
+        <path className="logo-l" pathLength="1" d="M13 11l-5 5 5 5" />
+        <path className="logo-r" pathLength="1" d="M19 11l5 5-5 5" />
+      </g>
+    </svg>
+  );
+}
+
+const STRANDS = [
+  { ph: 0, k: 1, o: 0.85, w: 1.4 },
+  { ph: 2.1, k: 0.8, o: 0.4, w: 1.1 },
+  { ph: 4.2, k: 0.6, o: 0.22, w: 1 },
+  { ph: 5.6, k: 0.45, o: 0.12, w: 1 },
+];
+
+function Strands({ energy, squeezing, burst }) {
+  const svgRef = useRef(null);
+  const paths = useRef([]);
+  const s = useRef({ amp: 0.3, energy: 0.3, sq: 0, sqT: 0, mx: -1e5, my: -1e5, w: 1200, h: 320 });
+
+  useEffect(() => { s.current.energy = energy; }, [energy]);
+  useEffect(() => { s.current.sqT = squeezing ? 1 : 0; }, [squeezing]);
+
+  useEffect(() => {
+    const st = s.current;
+    const svg = svgRef.current;
+    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const N = 96;
+    let raf;
+    let visible = true;
+    const t0 = performance.now();
+
+    const draw = (t) => {
+      const { w, h } = st;
+      const cx = w / 2;
+      const cy = h / 2;
+      STRANDS.forEach((L, li) => {
+        let d = "";
+        for (let i = 0; i <= N; i++) {
+          const u = i / N;
+          const bx = -40 + u * (w + 80);
+          const x = cx + (bx - cx) * (1 - 0.94 * st.sq);
+          const env = 0.3 + 0.7 * Math.sin(Math.PI * u);
+          let y = Math.sin(u * 9 + t * 0.9 * L.k + L.ph) * 0.55 + Math.sin(u * 4.3 - t * 0.6 + L.ph * 1.7) * 0.45;
+          y *= h * 0.34 * st.amp * L.k * env * (1 - st.sq);
+          const dx = x - st.mx;
+          const dy = cy + y - st.my;
+          const g = Math.exp(-(dx * dx) / 24000) * Math.exp(-(dy * dy) / 40000);
+          y += (dy >= 0 ? 1 : -1) * g * 52 * (1 - st.sq);
+          d += `${i ? "L" : "M"}${x.toFixed(1)},${(cy + y).toFixed(1)}`;
+        }
+        paths.current[li]?.setAttribute("d", d);
+      });
+    };
+
+    const frame = (now) => {
+      if (visible) {
+        st.amp += (st.energy - st.amp) * 0.035;
+        st.sq += (st.sqT - st.sq) * (st.sqT ? 0.12 : 0.05);
+        draw((now - t0) / 1000);
+      }
+      raf = requestAnimationFrame(frame);
+    };
+
+    const ro = new ResizeObserver(() => {
+      const r = svg.getBoundingClientRect();
+      st.w = r.width;
+      st.h = r.height;
+      svg.setAttribute("viewBox", `0 0 ${st.w} ${st.h}`);
+      if (reduce) draw(0);
+    });
+    ro.observe(svg);
+    const io = new IntersectionObserver(([e]) => { visible = e.isIntersecting; });
+    io.observe(svg);
+    const onMove = (e) => {
+      const r = svg.getBoundingClientRect();
+      st.mx = e.clientX - r.left;
+      st.my = e.clientY - r.top;
+    };
+    const onLeave = () => { st.mx = st.my = -1e5; };
+    window.addEventListener("pointermove", onMove);
+    document.addEventListener("pointerleave", onLeave);
+    if (!reduce) raf = requestAnimationFrame(frame);
+
+    return () => {
+      cancelAnimationFrame(raf);
+      ro.disconnect();
+      io.disconnect();
+      window.removeEventListener("pointermove", onMove);
+      document.removeEventListener("pointerleave", onLeave);
+    };
+  }, []);
+
+  return (
+    <>
+      <div className="strands" aria-hidden="true">
+      <svg ref={svgRef} preserveAspectRatio="none">
+        {STRANDS.map((L, i) => (
+          <path key={i} ref={(el) => (paths.current[i] = el)} fill="none" stroke="var(--ink)" strokeOpacity={L.o} strokeWidth={L.w} strokeLinecap="round" />
+        ))}
+      </svg>
+      </div>
+      {burst > 0 && (
+        <div className="sparks" key={burst}>
+          {Array.from({ length: 22 }, (_, i) => (
+            <i key={i} style={{ "--a": `${(i / 22) * 360 + (i % 3) * 7}deg`, "--r": `${90 + ((i * 37) % 120)}px`, "--d": `${(i % 5) * 30}ms` }} />
+          ))}
+          <b />
+        </div>
+      )}
+    </>
+  );
+}
+
+function useCountUp(value) {
+  const target = Number(value) || 0;
+  const [n, setN] = useState(0);
+  const from = useRef(0);
+  useEffect(() => {
+    const a = from.current;
+    if (a === target) return;
+    const start = performance.now();
+    let raf;
+    const step = (now) => {
+      const p = Math.min((now - start) / 1100, 1);
+      setN(a + (target - a) * (1 - Math.pow(1 - p, 4)));
+      if (p < 1) raf = requestAnimationFrame(step);
+      else from.current = target;
+    };
+    raf = requestAnimationFrame(step);
+    return () => { cancelAnimationFrame(raf); from.current = target; };
+  }, [target]);
+  return Number.isInteger(target) ? Math.round(n) : Math.round(n * 10) / 10;
+}
+
+function Stat({ label, value }) {
+  const n = useCountUp(value);
+  return (
+    <div className="stat">
+      <span className="label">{label}</span>
+      <span className="stat-n">{n.toLocaleString()}</span>
+    </div>
+  );
+}
+
+function CheckBadge() {
+  return (
+    <svg className="check-badge" width="22" height="22" viewBox="0 0 24 24" aria-hidden="true">
+      <circle cx="12" cy="12" r="10" pathLength="1" fill="none" stroke="var(--alive)" strokeWidth="1.8" />
+      <path d="M7.5 12.5l3 3 6-6.5" pathLength="1" fill="none" stroke="var(--alive)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+function BrokenChain() {
+  return (
+    <svg className="chain" width="140" height="64" viewBox="0 0 140 64" aria-hidden="true">
+      <g fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round">
+        <g className="chain-l"><rect x="14" y="20" width="58" height="24" rx="12" /></g>
+        <g className="chain-r"><rect x="68" y="20" width="58" height="24" rx="12" /></g>
+        <g className="chain-spark">
+          <path d="M70 8v6M70 50v6M60 12l3 4M80 12l-3 4M60 52l3-4M80 52l-3-4" />
+        </g>
+      </g>
     </svg>
   );
 }
@@ -54,8 +230,8 @@ function MiniChart({ data, id }) {
           <stop offset="100%" stopColor="var(--ink)" stopOpacity="0" />
         </linearGradient>
       </defs>
-      <path d={`${line} L${w},${h} L0,${h} Z`} fill={`url(#g-${id})`} />
-      <path d={line} fill="none" stroke="var(--ink)" strokeWidth="1.5" vectorEffect="non-scaling-stroke" strokeLinejoin="round" />
+      <path className="chart-area" d={`${line} L${w},${h} L0,${h} Z`} fill={`url(#g-${id})`} />
+      <path className="chart-line" pathLength="1" d={line} fill="none" stroke="var(--ink)" strokeWidth="1.5" vectorEffect="non-scaling-stroke" strokeLinejoin="round" />
     </svg>
   );
 }
@@ -156,10 +332,10 @@ function LinkRow({ data, isSelected, onSelect, onDelete, expanded, onExpand }) {
           <span className="orig">{data.original}</span>
         </div>
         <span className={`pill ${exp.tone}`}><span className={`dot ${exp.tone}`} />{exp.label}</span>
-        <span className="clicks mono">{data.clicks.toLocaleString()}<span className="muted"> clicks</span></span>
+        <span className="clicks mono">{data.clicks.toLocaleString()}<span className="muted"> {data.clicks === 1 ? "click" : "clicks"}</span></span>
         <div className="row-actions">
           <button className={`icon-btn ${copied ? "ok" : ""}`} onClick={stop(() => copy(shortUrl))} title="copy" aria-label="copy">{copied ? Icon.check : Icon.copy}</button>
-          <button className="icon-btn" onClick={stop(() => window.open(shortUrl, "_blank"))} title="visit" aria-label="visit">{Icon.open}</button>
+          <button className="icon-btn" onClick={stop(() => window.open(shortUrl, "_blank", "noopener"))} title="visit" aria-label="visit">{Icon.open}</button>
           <button className="icon-btn danger" onClick={stop(onDelete)} title="delete" aria-label="delete">{Icon.trash}</button>
         </div>
       </div>
@@ -191,6 +367,43 @@ function LinkRow({ data, isSelected, onSelect, onDelete, expanded, onExpand }) {
           )}
         </div>
       )}
+    </div>
+  );
+}
+
+function hostOf(url) {
+  try { return new URL(url).hostname.replace(/^www\./, ""); } catch { return url; }
+}
+
+function LinkTile({ data, index, isSelected, onSelect, onDelete, onOpen }) {
+  const [copied, copy] = useCopy();
+  const shortUrl = `${BASE}/${data.slug}`;
+  const exp = expiryInfo(data.expiresAt);
+  const stop = (fn) => (e) => { e.stopPropagation(); fn(); };
+  return (
+    <div className={`tile ${isSelected ? "selected" : ""}`} style={{ "--i": index }} onClick={onOpen} role="button" tabIndex={0} onKeyDown={(e) => e.key === "Enter" && onOpen()}>
+      <div className="tile-top">
+        <label className="check" onClick={(e) => e.stopPropagation()}>
+          <input type="checkbox" checked={isSelected} onChange={onSelect} aria-label={`select ${data.slug}`} />
+          <span />
+        </label>
+        <span className={`pill ${exp.tone}`}><span className={`dot ${exp.tone}`} />{exp.label}</span>
+      </div>
+      <div className="tile-qr">
+        <img src={`${API}/links/${data.slug}/qr?format=png&size=240`} width="120" height="120" alt={`qr code for ${data.slug}`} loading="lazy" />
+      </div>
+      <div className="tile-info">
+        <span className="slug mono"><span className="muted">/</span>{data.slug}</span>
+        <span className="orig">{hostOf(data.original)}</span>
+      </div>
+      <div className="tile-foot">
+        <span className="mono small"><b>{data.clicks.toLocaleString()}</b> <span className="muted">{data.clicks === 1 ? "click" : "clicks"}</span></span>
+        <div className="tile-actions">
+          <button className={`icon-btn ${copied ? "ok" : ""}`} onClick={stop(() => copy(shortUrl))} aria-label="copy">{copied ? Icon.check : Icon.copy}</button>
+          <button className="icon-btn" onClick={stop(() => window.open(shortUrl, "_blank", "noopener"))} aria-label="visit">{Icon.open}</button>
+          <button className="icon-btn danger" onClick={stop(onDelete)} aria-label="delete">{Icon.trash}</button>
+        </div>
+      </div>
     </div>
   );
 }
@@ -263,6 +476,7 @@ export default function Skinnk() {
   const [pagination, setPagination] = useState({ total: 0, pages: 1 });
   const [isDark, setIsDark] = useState(initialTheme);
   const [fresh, setFresh] = useState(null);
+  const [burst, setBurst] = useState(0);
   const [freshCopied, copyFresh] = useCopy();
   const toastCounter = useRef(0);
   const searchRef = useRef(null);
@@ -351,7 +565,10 @@ export default function Skinnk() {
     try {
       const body = { url: victim.trim(), expiresInDays: parseInt(expiry) || 7 };
       if (alias.trim()) body.slug = alias.trim();
-      const created = await api("/links", { method: "POST", body: JSON.stringify(body) });
+      const [created] = await Promise.all([
+        api("/links", { method: "POST", body: JSON.stringify(body) }),
+        new Promise((r) => setTimeout(r, 650)),
+      ]);
 
       setLinks((prev) => [{
         id: created.id,
@@ -365,6 +582,7 @@ export default function Skinnk() {
       }, ...prev]);
 
       setFresh({ slug: created.slug, original: created.original });
+      setBurst((b) => b + 1);
       setVictim("");
       setAlias("");
       setUrlError(null);
@@ -419,6 +637,8 @@ export default function Skinnk() {
   const roast = ROASTS[Math.min(globalStats.totalLinks, ROASTS.length - 1)];
   const canShrink = victim.trim() && !isSquishing && !(touched.url && urlError) && !(touched.alias && aliasError);
 
+  const energy = victim.trim() ? Math.min(0.45 + victim.trim().length / 90, 1.15) : 0.3;
+
   const STATS = [
     ["Total links", globalStats.totalLinks],
     ["Still alive", globalStats.activeLinks],
@@ -445,8 +665,10 @@ export default function Skinnk() {
       <main>
         <section className="hero">
           <h1>Long links,<br /><span className="thin">made skinny.</span></h1>
-          <p className="lede">Paste a bloated URL. Get one you'd actually send to someone.</p>
+          <p className="lede">Get one you'd actually send to someone.</p>
 
+          <div className="stage">
+          <Strands energy={energy} squeezing={isSquishing} burst={burst} />
           <form className={`composer ${isSquishing ? "busy" : ""}`} onSubmit={handleShrink}>
             <div className={`bar ${touched.url && urlError ? "err" : ""}`}>
               <input
@@ -487,10 +709,11 @@ export default function Skinnk() {
               <p className="hint">{(touched.url && urlError) || aliasError}</p>
             )}
           </form>
+          </div>
 
           {fresh ? (
             <div className="result" key={fresh.slug}>
-              <span className="dot alive" />
+              <CheckBadge />
               <a className="mono result-link" href={`${BASE}/${fresh.slug}`} target="_blank" rel="noreferrer">
                 <span className="muted">{HOST}/</span>{fresh.slug}
               </a>
@@ -504,12 +727,7 @@ export default function Skinnk() {
         </section>
 
         <section className="stats">
-          {STATS.map(([label, n]) => (
-            <div className="stat" key={label}>
-              <span className="label">{label}</span>
-              <span className="stat-n">{Number(n).toLocaleString()}</span>
-            </div>
-          ))}
+          {STATS.map(([label, n]) => <Stat key={label} label={label} value={n} />)}
         </section>
 
         <section className="links">
@@ -553,7 +771,7 @@ export default function Skinnk() {
               </div>
             ) : links.length === 0 ? (
               <div className="empty">
-                <div className="empty-face mono">:/</div>
+                <BrokenChain />
                 <p>{searchQuery ? "nothing matches. try harder." : "no links. just vibes."}</p>
                 {!searchQuery && <p className="muted small">press <kbd>/</kbd> to start shrinking</p>}
               </div>
@@ -577,12 +795,20 @@ export default function Skinnk() {
               </div>
             ) : (
               <div className="tiles">
-                {links.map((link) => (
-                  <button key={link.id} className="tile" onClick={() => { setView("list"); setExpandedId(link.id); }}>
-                    <img src={`${API}/links/${link.slug}/qr?format=png&size=105`} width="88" height="88" alt="" />
-                    <span className="mono">/{link.slug}</span>
-                    <span className="muted small">{link.clicks} clicks</span>
-                  </button>
+                {links.map((link, i) => (
+                  <LinkTile
+                    key={link.id}
+                    data={link}
+                    index={i}
+                    isSelected={selected.has(link.slug)}
+                    onSelect={() => setSelected((prev) => {
+                      const n = new Set(prev);
+                      n.has(link.slug) ? n.delete(link.slug) : n.add(link.slug);
+                      return n;
+                    })}
+                    onDelete={() => deleteLink(link.slug)}
+                    onOpen={() => { setView("list"); setExpandedId(link.id); }}
+                  />
                 ))}
               </div>
             )}

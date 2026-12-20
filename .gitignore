@@ -2,6 +2,5 @@ node_modules
 client/node_modules
 client/dist
 .env
-prisma/migrations
 *.log
 src/client/laragon-wamp.exe
